@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prgo6 — SSE та WebSocket</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; color: #1f2933; }
+  h1 { font-size: 22px; }
+  section { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+  h2 { font-size: 17px; margin-top: 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card { background: #f6f8fa; border-radius: 6px; padding: 10px; }
+  .card b { display: block; font-size: 22px; }
+  .muted { color: #6b7785; font-size: 13px; }
+  #log { height: 180px; overflow-y: auto; background: #f6f8fa; border-radius: 6px; padding: 8px; font-size: 14px; }
+  #log div { padding: 2px 0; }
+  form { display: flex; gap: 8px; margin-top: 10px; }
+  input { flex: 1; padding: 8px; }
+  button { padding: 8px 14px; }
+</style>
+</head>
+<body>
+<h1>Real-Time: SSE та WebSocket</h1>
+
+<section>
+  <h2>Метрики сервера (SSE)</h2>
+  <div class="grid">
+    <div class="card"><span class="muted">Горутини</span><b id="gor">—</b></div>
+    <div class="card"><span class="muted">Пам'ять, МБ</span><b id="mem">—</b></div>
+    <div class="card"><span class="muted">Час сервера</span><b id="time" style="font-size:15px">—</b></div>
+  </div>
+  <p class="muted" id="sse-status">Підключення…</p>
+</section>
+
+<section>
+  <h2>Чат (WebSocket)</h2>
+  <div id="log"></div>
+  <form id="form">
+    <input id="msg" autocomplete="off" placeholder="Повідомлення для інших учасників">
+    <button>Надіслати</button>
+  </form>
+  <p class="muted" id="ws-status">Підключення…</p>
+</section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  // --- SSE ---
+  const es = new EventSource('/api/v1/metrics/stream');
+  es.onopen = () => { $('sse-status').textContent = 'SSE: потік активний'; };
+  es.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    $('gor').textContent = m.goroutines;
+    $('mem').textContent = m.alloc_mb;
+    $('time').textContent = new Date(m.time).toLocaleTimeString();
+  };
+  es.onerror = () => { $('sse-status').textContent = 'SSE: з\u2019єднання втрачено, браузер повторює спробу…'; };
+
+  // --- WebSocket ---
+  let ws;
+  function addLine(text, who) {
+    const row = document.createElement('div');
+    row.textContent = (who ? who + ': ' : '') + text;   // textContent — без XSS
+    $('log').appendChild(row);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(proto + '://' + location.host + '/api/v1/ws');
+    ws.onopen = () => { $('ws-status').textContent = 'WebSocket: підключено'; };
+    ws.onmessage = (e) => addLine(e.data, 'інший учасник');
+    ws.onclose = () => {
+      $('ws-status').textContent = 'WebSocket: відключено, повторне підключення…';
+      setTimeout(connect, 2000);
+    };
+  }
+  connect();
+
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('msg').value.trim();
+    if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(text);
+    addLine(text, 'я');
+    $('msg').value = '';
+  });
+</script>
+</body>
+</html>
